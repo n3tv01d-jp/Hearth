@@ -1194,7 +1194,9 @@ function renderSidebar() {
       ${kv('BEACONS', f.beacons ? `${f.beacons} configured` : 'none')}
       ${kv('PROMETHEUS', f.metrics ? `<a href="${apiUrl('metrics')}" target="_blank" rel="noopener">/metrics ↗</a>` : 'off')}
       ${kv('HUB UP', f.started ? fmt.dur(Math.round((Date.now() - f.started) / 1000)) : '—')}
-    </dl><button type="button" class="tgl sb-wide" data-do="help">KEYBOARD SHORTCUTS <kbd>?</kbd></button>`),
+    </dl><button type="button" class="tgl sb-wide" data-do="help">KEYBOARD SHORTCUTS <kbd>?</kbd></button>
+    <button type="button" class="tgl sb-wide danger-o" data-do="restart"${f.restart ? '' : ' disabled title="Needs HEARTH_SELF_UPDATE=1 and HEARTH running in Docker"'}>⟳ RESTART HEARTH</button>
+    <div class="sb-result" id="sbRestart"></div>`),
   ].join('');
   updateSidebarLive();
 }
@@ -1230,6 +1232,9 @@ $('#sbBody').addEventListener('click', async e => {
     b.classList.toggle('on', on); b.textContent = on ? 'ON' : 'OFF'; b.setAttribute('aria-pressed', String(on));
   } else if (d.do === 'csv') exportCsv();
   else if (d.do === 'help') { openSidebar(false); showHelp(); }
+  else if (d.do === 'restart') confirmBox('RESTART HEARTH // 再起動',
+    'Restart the HEARTH hub container? The dashboard drops for a few seconds and agents reconnect on their own. Machines that are no longer reporting are removed from the fleet.',
+    'RESTART', () => restartHub(b));
   else if (d.do === 'fold' || d.do === 'unfold') PANELS.forEach(p => setFold(p.k, d.do === 'fold'));
   else if (d.do === 'test') {
     const out = $('#sbTest'); b.disabled = true; out.textContent = 'sending…'; out.className = 'sb-result';
@@ -1240,6 +1245,22 @@ $('#sbBody').addEventListener('click', async e => {
     b.disabled = false;
   }
 });
+
+async function restartHub(b) {
+  const out = $('#sbRestart'), was = S.features?.started;
+  const say = (t, c = '') => { if (out) { out.textContent = t; out.className = 'sb-result ' + c; } };
+  b.disabled = true; say('restarting…');
+  try { await postJSON('api/restart'); } catch (err) { say('✖ ' + err.message, 'crit'); b.disabled = false; return; }
+  toast('HEARTH is restarting…');
+  const t0 = Date.now();
+  await new Promise(r => setTimeout(r, 3000));
+  while (Date.now() - t0 < 120000) { // reload once a fresh hub answers
+    const f = await softJSON('api/info');
+    if (f && f.started && f.started !== was) { location.reload(); return; }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  say('✖ HEARTH did not come back within 2 minutes', 'crit'); b.disabled = false;
+}
 
 /* ───────── maintenance windows (opened from ARSENAL) ───────── */
 function renderMaint(list) {

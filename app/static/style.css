@@ -654,6 +654,8 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 5px; font: 10px/1.4 v
 .modal-body { padding: 14px 16px 18px; overflow: auto; min-height: 0; }
 .confirm p { margin: 0 0 16px; font: 600 15px/1.45 var(--f-ui); }
 .confirm .row { display: flex; justify-content: flex-end; gap: 8px; }
+.tgl.danger-o { color: var(--red); border-color: var(--red); }
+.tgl.danger-o:disabled { opacity: .4; cursor: not-allowed; }
 .tgl.danger { background: var(--red); border-color: var(--red); color: #fff; box-shadow: 0 0 12px rgba(255, 59, 92, .45); }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 9px 16px; align-items: center; font: 600 14px var(--f-ui); }
 .keys > span:nth-child(odd) { white-space: nowrap; }

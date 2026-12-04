@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from collections import Counter, deque
 from contextlib import asynccontextmanager
@@ -22,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, control, metrics
 from .arsenal import PRUNES, STACK_ACTS, Ops
 from .checks import Beacons
-from .collect import ALLOW_CONTROL, EVENTS, HISTORY, INTERVAL, NODE_ID, Collector, node_id
+from .collect import ALLOW_CONTROL, DOCKER_HOST, EVENTS, HISTORY, INTERVAL, NODE_ID, SELF_CONTAINER, SELF_UPDATE, Collector, docker, node_id
 from .control import ControlError
 from .gate import Gate, GateError
 from .mcp import MCP
@@ -59,6 +60,20 @@ def lan_allowed(host: str | None) -> bool:
     if a.version == 6 and a.ipv4_mapped:
         a = a.ipv4_mapped
     return any(a.version == n.version and a in n for n in AGENT_CIDRS)
+
+
+def can_restart() -> bool:
+    """The hub may restart its own container: needs Docker access and HEARTH_SELF_UPDATE (implied by control)."""
+    return bool(SELF_UPDATE and SELF_CONTAINER and docker is not None)
+
+
+def _restart_self() -> None:
+    time.sleep(1)  # let the HTTP response reach the browser first
+    try:
+        docker.APIClient(base_url=DOCKER_HOST, timeout=60, version="auto").restart(SELF_CONTAINER, timeout=10)
+    except Exception as e:  # noqa: BLE001 — normally we're killed mid-call; only a refusal lands here
+        log.warning("self-restart failed: %s", e)
+        EVENTS.add("warn", "hearth", f"restart failed: {str(e)[:200]}")
 
 
 def dumps(obj) -> str:
@@ -231,7 +246,8 @@ class Hub:
     def features(self) -> dict:
         return {"version": __version__, "hub": self.local.id, "control": ALLOW_CONTROL, "metrics": METRICS,
                 "store": self.store is not None, "retention": RETENTION_DAYS, "notify": self.notifier.status(),
-                "beacons": len(self.beacons.items), "started": int(self.started * 1000), "mcp": MCP_MODE}
+                "beacons": len(self.beacons.items), "started": int(self.started * 1000), "mcp": MCP_MODE,
+                "restart": can_restart()}
 
     # ── shared look (palettes + KAGARI pack) ──
     def theme_ref(self) -> dict:
@@ -525,6 +541,18 @@ async def api_notify_test(request: Request):
         raise HTTPException(429, "one test every 10 seconds, please")
     hub.test_at = time.monotonic()
     return {"results": await asyncio.to_thread(hub.notifier.test, hub.local.id)}
+
+
+@app.post("/api/restart")
+async def api_restart(request: Request):
+    _guard(request)
+    if not can_restart():
+        why = "self-restart is off (set HEARTH_SELF_UPDATE=1)" if not SELF_UPDATE else "HEARTH is not running in a Docker container it can reach"
+        raise HTTPException(403, why)
+    who = request.client.host if request.client else "?"
+    EVENTS.add("info", "hearth", f"⟳ hub restart requested from {who}")
+    threading.Thread(target=_restart_self, name="restart", daemon=True).start()
+    return {"ok": True}
 
 
 @app.post("/api/container")
